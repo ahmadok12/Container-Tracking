@@ -1,0 +1,6 @@
+# Keep only the widget source; checker output and scratch files stay local.
+*
+!.gitignore
+!README.md
+!widget.js
+!widget.json
