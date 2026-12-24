@@ -328,15 +328,12 @@ async function loadDetail(id, container, force = false) {
   return d;
 }
 
-// Shipments on the way, soonest arrival first.
+// Shipments that haven't arrived yet: on the way, then booked, then newly added
+// ones still waiting for details. Soonest arrival first within each group.
+const ACTIVE_ORDER = ['IN_TRANSIT', 'PLANNED', 'PENDING'];
 function activeShipments(list) {
-  return list.filter((s) => s.status === 'IN_TRANSIT' && !s.failure)
-    .sort((a, b) => (a.eta || '9').localeCompare(b.eta || '9'));
-}
-
-function pickCurrent(list) {
-  const rank = { IN_TRANSIT: 0, ARRIVED: 1, PLANNED: 2, PENDING: 3, COMPLETED: 4, CANCELLED: 5 };
-  return [...list].filter((s) => !s.failure).sort((a, b) => (rank[a.status] ?? 9) - (rank[b.status] ?? 9) || (a.eta || '9').localeCompare(b.eta || '9'))[0];
+  return list.filter((s) => ACTIVE_ORDER.includes(s.status) && !s.failure)
+    .sort((a, b) => ACTIVE_ORDER.indexOf(a.status) - ACTIVE_ORDER.indexOf(b.status) || (a.eta || '9').localeCompare(b.eta || '9'));
 }
 
 /* ------------------------------------------------------------------ */
@@ -392,12 +389,11 @@ async function renderHome() {
       body.innerHTML = stateBlock({ titleText: 'No shipments yet', text: 'When containers are added to your tracking account they will show up here. You can still search by number above.', ship: false });
       return;
     }
-    // Every shipment on the way gets a full card. With none, show the next most relevant one.
+    // Every active shipment gets a full card, under "On the way" or "Booked".
     const active = activeShipments(list);
-    const main = active.length ? active : [pickCurrent(list)].filter(Boolean);
-    const details = await Promise.all(main.map((s, i) => (i < HOME_DETAILS ? loadDetail(s.id).catch(() => null) : null)));
+    const details = await Promise.all(active.map((s, i) => (i < HOME_DETAILS ? loadDetail(s.id).catch(() => null) : null)));
     if (!document.body.contains(body)) return;
-    if (main.length) store.set('lastShipment', main[0].id);
+    store.set('lastShipment', (active[0] || list[0]).id);
     // If a route failed to load, keep the one from last time.
     const before = store.get('heroScenes') || [];
     updateRouteHero(active
@@ -405,22 +401,22 @@ async function renderHome() {
       .filter(Boolean));
 
     const counts = {
-      moving: active.length,
+      moving: list.filter((s) => s.status === 'IN_TRANSIT').length,
       arrived: list.filter((s) => s.status === 'ARRIVED' || s.status === 'COMPLETED').length,
     };
-    const head = active.length > 1
-      ? `<h3>Active shipments</h3><button data-filter="moving">See all ${active.length}</button>`
-      : `<h3>Current shipment</h3><a href="#/track/${esc(main[0]?.id)}">Track</a>`;
-    const currentHtml = main.length
-      ? `<div class="section-head">${head}</div>${main.map((s, i) => currentCard(s, details[i]?.containers?.[0] || null)).join('')}` : '';
-    const recent = list.filter((s) => !main.includes(s)).slice(0, 5);
+    const section = (name, filter, html) => (html
+      ? `<div class="section-head"><h3>${name}</h3><button data-filter="${filter}">See all</button></div>${html}` : '');
+    const cards = (moving) => active.map((s, i) => ((s.status === 'IN_TRANSIT') === moving
+      ? currentCard(s, details[i]?.containers?.[0] || null) : '')).join('');
+    const recent = list.filter((s) => !active.includes(s)).slice(0, 5);
     body.innerHTML = `
       <div class="tiles">
         <button class="tile accent" data-filter="moving"><b>${counts.moving}</b><span>On the way</span></button>
         <button class="tile" data-filter="arrived"><b>${counts.arrived}</b><span>Arrived or delivered</span></button>
       </div>
-      ${currentHtml}
-      ${recent.length ? `<div class="section-head"><h3>Recent shipments</h3><a href="#/shipments">See all</a></div><div class="list">${recent.map(rowHtml).join('')}</div>` : ''}`;
+      ${section('On the way', 'moving', cards(true))}
+      ${section('Booked', 'booked', cards(false))}
+      ${section('Recent', 'all', recent.length ? `<div class="list">${recent.map(rowHtml).join('')}</div>` : '')}`;
   } catch (err) {
     if (!document.body.contains(body)) return;
     updateRouteHero(store.get('heroScenes') || []);
