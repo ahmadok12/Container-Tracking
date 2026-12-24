@@ -165,6 +165,33 @@ h1.page-title { font-size: 26px; font-weight: 700; letter-spacing: -.02em; margi
 .section-head h3 { font-size: 17px; font-weight: 600; }
 .section-head a, .section-head button { font-size: 13px; color: var(--muted); background: none; border: 0; padding: 4px 0; cursor: pointer; }
 
+/* List / grid switch */
+.page-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+.page-head .page-title { margin-bottom: 4px; }
+.section-head .tools { display: flex; align-items: center; gap: 12px; }
+.switch { display: inline-flex; padding: 3px; border-radius: 12px; background: #EAE5E1; }
+.section-head .switch button, .switch button {
+  display: grid; place-items: center; width: 38px; height: 32px; padding: 0; border: 0; border-radius: 9px; background: none; cursor: pointer;
+}
+.section-head .switch button[aria-pressed="true"], .switch button[aria-pressed="true"] { background: var(--card); box-shadow: 0 1px 4px rgba(40, 20, 10, .14); }
+.switch svg { width: 19px; height: 19px; fill: none; stroke: var(--muted); stroke-width: 1.9; }
+.switch button[aria-pressed="true"] svg { stroke: var(--accent); }
+
+/* Grid view: two cards in a row */
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 18px; }
+.g-card { display: flex; flex-direction: column; min-width: 0; padding: 12px; border-radius: 18px; background: var(--card); box-shadow: var(--shadow); }
+.g-card:active { transform: scale(.98); }
+.g-card .pill { align-self: flex-start; margin-bottom: 9px; padding: 5px 9px; }
+.g-title { font-size: 16px; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.g-card small { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.g-route { margin-bottom: 10px; }
+.g-eta { display: flex; flex-direction: column; margin-top: auto; padding: 9px 11px; border-radius: 13px; background: var(--peach-2); }
+.g-eta b { font-size: 23px; font-weight: 800; letter-spacing: -.02em; line-height: 1.15; }
+.g-eta small { color: var(--ink-2); }
+.g-eta.done { background: var(--blue-bg); }
+.g-eta.none { background: var(--bg); }
+.g-eta.none b { font-size: 14px; font-weight: 600; letter-spacing: 0; }
+
 /* ---------- Cards ---------- */
 .card { background: var(--card); border-radius: var(--radius); box-shadow: var(--shadow); padding: 16px; margin-bottom: 14px; }
 .card.link { display: block; cursor: pointer; }
