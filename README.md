@@ -10,6 +10,8 @@ journey on a map.
   by container or booking number. Below it, three sections: "On the way" and
   "Booked" with a full card for each shipment, then "Recent" for the rest.
 - **Shipments**: all tracked shipments with simple filters.
+- **List or grid**: a switch on Home and Shipments shows two compact cards per
+  row. The choice is remembered on the device.
 - **Tracking**: map with the sea route and the ship's last known position,
   plus a dark detail sheet with status, dates, ship, voyage, ETA changes and
   the full journey timeline.

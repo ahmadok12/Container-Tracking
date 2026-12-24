@@ -224,6 +224,36 @@ function rowHtml(s) {
   </a>`;
 }
 
+/* List or grid: one choice for the whole app, remembered on this device. */
+const isGrid = () => store.get('layout') === 'grid';
+const listIcon = '<svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="5.5" rx="1.5"/><rect x="4" y="13.5" width="16" height="5.5" rx="1.5"/></svg>';
+const gridIcon = '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></svg>';
+function layoutSwitch() {
+  const btn = (name, label, icon) => `<button type="button" data-layout="${name}" aria-label="${label}" aria-pressed="${isGrid() === (name === 'grid')}">${icon}</button>`;
+  return `<span class="switch" role="group" aria-label="Layout">${btn('list', 'List view', listIcon)}${btn('grid', 'Grid view', gridIcon)}</span>`;
+}
+
+// Compact card for the grid, two in a row.
+function gridCard(s) {
+  const arrived = s.status === 'ARRIVED' || s.status === 'COMPLETED';
+  const away = daysFromToday(s.eta);
+  let eta = '<span class="g-eta none"><small>Arrival date</small><b>Not known yet</b></span>';
+  if (s.eta && !s.failure && s.status !== 'CANCELLED') {
+    const left = arrived ? '' : away > 0 ? `${away} day${away === 1 ? '' : 's'} left` : away === 0 ? 'Due today' : 'Due any time';
+    eta = `<span class="g-eta ${arrived ? 'done' : ''}"><small>${arrived ? 'Arrived' : 'Arrives'}</small><b>${esc(fmtShort(s.eta))}</b><small>${esc(left || parseDay(s.eta).getFullYear())}</small></span>`;
+  }
+  return `<a class="g-card" href="#/track/${esc(s.id)}">
+    ${pill(s)}
+    <b class="g-title">${esc(heading(s))}</b>
+    <small>${esc(customTitle(s) ? s.number : s.carrier?.name || '')}</small>
+    <small class="g-route">${esc(routeText(s))}</small>
+    ${eta}
+  </a>`;
+}
+
+const gridHtml = (items) => `<div class="grid">${items.map(gridCard).join('')}</div>`;
+const listHtml = (items) => (isGrid() ? gridHtml(items) : `<div class="list">${items.map(rowHtml).join('')}</div>`);
+
 function endsInner(s) {
   const dep = !s.etd ? 'Departure date not known yet' : `${daysFromToday(s.etd) > 0 ? 'Sails' : 'Left'} ${fmtDate(s.etd)}`;
   const arr = !s.eta ? 'Arrival date not known yet' : `${s.status === 'ARRIVED' || s.status === 'COMPLETED' ? 'Arrived' : 'Expected'} ${fmtDate(s.eta)}`;
@@ -365,6 +395,9 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden && routeHero?.connected && routeHero.started) routeHero.play();
 });
 
+// Redraws the shipments on the current screen after a layout change, leaving the map alone.
+let repaint = null;
+
 async function renderHome() {
   const greet = (() => { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'; })();
   view.innerHTML = `
@@ -404,19 +437,23 @@ async function renderHome() {
       moving: list.filter((s) => s.status === 'IN_TRANSIT').length,
       arrived: list.filter((s) => s.status === 'ARRIVED' || s.status === 'COMPLETED').length,
     };
-    const section = (name, filter, html) => (html
-      ? `<div class="section-head"><h3>${name}</h3><button data-filter="${filter}">See all</button></div>${html}` : '');
-    const cards = (moving) => active.map((s, i) => ((s.status === 'IN_TRANSIT') === moving
-      ? currentCard(s, details[i]?.containers?.[0] || null) : '')).join('');
+    const cards = (items) => (isGrid() ? gridHtml(items)
+      : items.map((s) => currentCard(s, details[active.indexOf(s)]?.containers?.[0] || null)).join(''));
     const recent = list.filter((s) => !active.includes(s)).slice(0, 5);
-    body.innerHTML = `
+    const sections = [
+      ['On the way', 'moving', active.filter((s) => s.status === 'IN_TRANSIT'), cards],
+      ['Booked', 'booked', active.filter((s) => s.status !== 'IN_TRANSIT'), cards],
+      ['Recent', 'all', recent, listHtml],
+    ].filter(([, , items]) => items.length);
+    const paint = () => { body.innerHTML = `
       <div class="tiles">
         <button class="tile accent" data-filter="moving"><b>${counts.moving}</b><span>On the way</span></button>
         <button class="tile" data-filter="arrived"><b>${counts.arrived}</b><span>Arrived or delivered</span></button>
       </div>
-      ${section('On the way', 'moving', cards(true))}
-      ${section('Booked', 'booked', cards(false))}
-      ${section('Recent', 'all', recent.length ? `<div class="list">${recent.map(rowHtml).join('')}</div>` : '')}`;
+      ${sections.map(([name, filter, items, html], i) => `<div class="section-head"><h3>${name}</h3>
+        <span class="tools"><button data-filter="${filter}">See all</button>${i === 0 ? layoutSwitch() : ''}</span></div>${html(items)}`).join('')}`; };
+    paint();
+    repaint = paint;
   } catch (err) {
     if (!document.body.contains(body)) return;
     updateRouteHero(store.get('heroScenes') || []);
@@ -433,14 +470,16 @@ const FILTERS = [
 ];
 
 async function renderShipments() {
-  view.innerHTML = `<h1 class="page-title">Shipments</h1>${searchBox()}
+  view.innerHTML = `<div class="page-head"><h1 class="page-title">Shipments</h1>${layoutSwitch()}</div>${searchBox()}
     <div class="chips" role="group" aria-label="Filter">${FILTERS.map(([k, l]) => `<button class="chip" data-filter="${k}" aria-pressed="${state.filter === k}">${l}</button>`).join('')}</div>
     <div id="ship-body">${skeletonHome()}</div>`;
   bindSearch();
   const body = document.getElementById('ship-body');
   try {
     await loadList();
-    if (document.body.contains(body)) paintShipmentList(body);
+    if (!document.body.contains(body)) return;
+    paintShipmentList(body);
+    repaint = () => paintShipmentList(body);
   } catch (err) {
     if (document.body.contains(body)) body.innerHTML = errorBlock(err);
   }
@@ -450,7 +489,7 @@ function paintShipmentList(body) {
   const f = FILTERS.find(([k]) => k === state.filter) || FILTERS[0];
   const items = state.list.filter(f[2]);
   body.innerHTML = items.length
-    ? `<div class="list">${items.map(rowHtml).join('')}</div>${state.listCursor ? '<button class="btn btn-ghost btn-block" data-action="more">Show more</button>' : ''}`
+    ? `${listHtml(items)}${state.listCursor ? '<button class="btn btn-ghost btn-block" data-action="more">Show more</button>' : ''}`
     : stateBlock({ titleText: 'Nothing here', text: state.filter === 'all' ? 'No shipments are being tracked yet.' : 'No shipments match this filter right now.', ship: false });
 }
 
@@ -471,7 +510,7 @@ async function renderSearch(q) {
       });
       return;
     }
-    body.innerHTML = `<div class="section-head"><h3>${items.length} matches</h3></div><div class="list">${items.map(rowHtml).join('')}</div>`;
+    body.innerHTML = `<div class="section-head"><h3>${items.length} matches</h3></div>${listHtml(items)}`;
   } catch (err) {
     if (!document.body.contains(body)) return;
     body.innerHTML = err.code === 'bad_number'
@@ -713,6 +752,7 @@ function setTab(name) {
 async function router() {
   const [, page = 'home', arg, arg2] = (location.hash || '#/home').split('/');
   if (map) { map.remove(); map = null; }
+  repaint = null;
   document.body.classList.remove('on-track');
   view.classList.remove('flush');
   window.scrollTo(0, 0);
@@ -732,8 +772,15 @@ async function router() {
 /* ------------------------------------------------------------------ */
 
 document.addEventListener('click', async (e) => {
-  const t = e.target.closest('[data-action], [data-filter], [data-container]');
+  const t = e.target.closest('[data-action], [data-filter], [data-container], [data-layout]');
   if (!t) return;
+  if (t.dataset.layout) {
+    store.set('layout', t.dataset.layout);
+    repaint?.();
+    document.querySelectorAll('[data-layout]').forEach((b) => b.setAttribute('aria-pressed', String((b.dataset.layout === 'grid') === isGrid())));
+    document.querySelector(`[data-layout="${t.dataset.layout}"]`)?.focus({ preventScroll: true });
+    return;
+  }
   if (t.dataset.container) {
     const id = (location.hash.split('/')[2]) || '';
     location.hash = `#/track/${id}/${encodeURIComponent(t.dataset.container)}`;
