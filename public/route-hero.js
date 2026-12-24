@@ -1,6 +1,6 @@
 // Animated map at the top of the home screen: every active shipment's ship sails
 // from the origin port to its latest known position and stops there. The rest of
-// the route stays dotted. Each ship carries its ETA as a label.
+// the route stays dotted. Booked shipments wait at their origin port. Each ship carries its ETA as a label.
 
 const NS = 'http://www.w3.org/2000/svg';
 const HEIGHT = 236;
@@ -16,7 +16,7 @@ const MAX_POINTS = 240;
 
 // Shown when there is no active shipment to draw.
 const SAMPLE_SCENE = {
-  id: null, number: '', from: '', to: '', etd: null, eta: null, now: null,
+  id: null, title: '', from: '', to: '', etd: null, eta: null, now: null,
   pts: [[121.5, 31.2], [122.8, 29.5], [120.2, 24.5], [116, 20], [111, 12], [105.8, 4.5], [104, 1.2], [100.5, 3.5], [96.5, 6], [88, 6], [80.5, 5.6], [76, 8], [70, 18], [67, 24.8]],
 };
 
@@ -66,14 +66,15 @@ export function sceneFrom(s, detail) {
     pts = arc([from.longitude, from.latitude], [to.longitude, to.latitude]);
   }
   const vessel = features.find((f) => f.properties?.feature_type === 'VESSEL' && f.geometry);
-  const now = vessel?.geometry.coordinates || sailedTo;
+  // A booked shipment waits at its origin port, wherever its ship is today.
+  const now = s.status === 'IN_TRANSIT' ? vessel?.geometry.coordinates || sailedTo : null;
   const step = Math.max(1, (pts.length - 1) / MAX_POINTS);
   const thin = [];
   for (let i = 0; i < pts.length - 1; i += step) thin.push(pts[Math.floor(i)]);
   thin.push(pts[pts.length - 1]);
   return {
-    id: s.id, number: s.number || '', from: from?.name || '', to: to?.name || '', etd: s.etd || null, eta: s.eta || null,
-    now: now ? round(now) : null, pts: unwrap(thin).map(round),
+    id: s.id, title: (s.name || '').trim() || s.number || '', from: from?.name || '', to: to?.name || '', etd: s.etd || null, eta: s.eta || null,
+    waiting: s.status !== 'IN_TRANSIT', now: now ? round(now) : null, pts: unwrap(thin).map(round),
   };
 }
 
@@ -212,7 +213,7 @@ export function createRouteHero(root, { loadWorld, label, href }) {
 
       const text = label(scene);
       const link = href(scene);
-      const wrap = () => el(link ? 'a' : 'g', link ? { href: link, 'aria-label': `${scene.number}, ${text}` } : {});
+      const wrap = () => el(link ? 'a' : 'g', link ? { href: link, 'aria-label': `${scene.title}, ${text}` } : {});
       const ship = wrap();
       ship.innerHTML = SHIP;
       ships.append(ship);
@@ -250,7 +251,7 @@ export function createRouteHero(root, { loadWorld, label, href }) {
         ship.style.pointerEvents = tag.style.pointerEvents = k > 0 ? '' : 'none';
       };
 
-      boat.now = null;
+      boat.now = scene.waiting ? 0 : null;
       if (scene.now) {
         let best = Infinity;
         const spots = [-720, -360, 0, 360, 720].map((dx) => project([scene.now[0] + dx, scene.now[1]]));
@@ -281,7 +282,8 @@ export function createRouteHero(root, { loadWorld, label, href }) {
         const at = (x, y) => ({ x, y, w: b.w, h: LABEL_H });
         const aboveX = Math.max(4, Math.min(width - b.w - 4, b.x - b.w / 2));
         const above = at(aboveX, b.y - 14 - LABEL_H);
-        const spots = [above, at(b.x + 16, b.y - 12), at(b.x - 16 - b.w, b.y - 12), at(aboveX, b.y + 10)];
+        const spots = [above, at(b.x + 16, b.y - 12), at(b.x - 16 - b.w, b.y - 12), at(aboveX, b.y + 10),
+          at(b.x + 16, b.y - 4), at(b.x - 16 - b.w, b.y - 4)];
         let box = spots.find(free);
         if (!box) {
           box = { ...above };

@@ -64,6 +64,9 @@ function timeAgo(iso) {
 }
 const placeName = (p) => (p ? p.name : null);
 const placeFull = (p) => (p ? [p.name, p.country?.name].filter(Boolean).join(', ') : 'Not known yet');
+// The title written in Tracktainer is the main heading; without one, the number is.
+const customTitle = (s) => { const n = (s.name || '').trim(); return n && n !== s.number ? n : ''; };
+const heading = (s) => customTitle(s) || s.number || 'Unknown number';
 const title = (s) => (s ? s.charAt(0) + s.slice(1).toLowerCase() : '');
 
 /* ------------------------------------------------------------------ */
@@ -216,7 +219,7 @@ function routeText(s) {
 function rowHtml(s) {
   return `<a class="row" href="#/track/${esc(s.id)}">
     <span class="ship-ico">${containerIcon}</span>
-    <span class="t"><b>${esc(s.number || 'Unknown number')}</b><small>${esc(s.name ? `${s.name} · ` : '')}${esc(routeText(s))}</small>${s.eta && !s.failure ? `<span class="row-eta">${s.status === 'ARRIVED' || s.status === 'COMPLETED' ? 'Arrived' : 'Arrives'} ${esc(fmtDate(s.eta))}</span>` : ''}</span>
+    <span class="t"><b>${esc(heading(s))}</b>${customTitle(s) ? `<small>${esc(s.number)}</small>` : ''}<small>${esc(routeText(s))}</small>${s.eta && !s.failure ? `<span class="row-eta">${s.status === 'ARRIVED' || s.status === 'COMPLETED' ? 'Arrived' : 'Arrives'} ${esc(fmtDate(s.eta))}</span>` : ''}</span>
     ${pill(s)}
   </a>`;
 }
@@ -257,7 +260,7 @@ function currentCard(s, container) {
   return `<a class="card link" href="#/track/${esc(s.id)}">
     <div class="ship-head">
       <span class="ship-ico">${containerIcon}</span>
-      <span class="t"><b>${esc(s.number)}</b><small>${esc([s.carrier?.name, s.name].filter(Boolean).join(' · ') || 'Container')}</small></span>
+      <span class="t"><b>${esc(heading(s))}</b><small>${esc([customTitle(s) && s.number, s.carrier?.name].filter(Boolean).join(' · ') || 'Container')}</small></span>
       ${pill(s)}
     </div>
     ${etaHero(s)}
@@ -325,15 +328,12 @@ async function loadDetail(id, container, force = false) {
   return d;
 }
 
-// Shipments on the way, soonest arrival first.
+// Shipments that haven't arrived yet: on the way, then booked, then newly added
+// ones still waiting for details. Soonest arrival first within each group.
+const ACTIVE_ORDER = ['IN_TRANSIT', 'PLANNED', 'PENDING'];
 function activeShipments(list) {
-  return list.filter((s) => s.status === 'IN_TRANSIT' && !s.failure)
-    .sort((a, b) => (a.eta || '9').localeCompare(b.eta || '9'));
-}
-
-function pickCurrent(list) {
-  const rank = { IN_TRANSIT: 0, ARRIVED: 1, PLANNED: 2, PENDING: 3, COMPLETED: 4, CANCELLED: 5 };
-  return [...list].filter((s) => !s.failure).sort((a, b) => (rank[a.status] ?? 9) - (rank[b.status] ?? 9) || (a.eta || '9').localeCompare(b.eta || '9'))[0];
+  return list.filter((s) => ACTIVE_ORDER.includes(s.status) && !s.failure)
+    .sort((a, b) => ACTIVE_ORDER.indexOf(a.status) - ACTIVE_ORDER.indexOf(b.status) || (a.eta || '9').localeCompare(b.eta || '9'));
 }
 
 /* ------------------------------------------------------------------ */
@@ -389,12 +389,11 @@ async function renderHome() {
       body.innerHTML = stateBlock({ titleText: 'No shipments yet', text: 'When containers are added to your tracking account they will show up here. You can still search by number above.', ship: false });
       return;
     }
-    // Every shipment on the way gets a full card. With none, show the next most relevant one.
+    // Every active shipment gets a full card, under "On the way" or "Booked".
     const active = activeShipments(list);
-    const main = active.length ? active : [pickCurrent(list)].filter(Boolean);
-    const details = await Promise.all(main.map((s, i) => (i < HOME_DETAILS ? loadDetail(s.id).catch(() => null) : null)));
+    const details = await Promise.all(active.map((s, i) => (i < HOME_DETAILS ? loadDetail(s.id).catch(() => null) : null)));
     if (!document.body.contains(body)) return;
-    if (main.length) store.set('lastShipment', main[0].id);
+    store.set('lastShipment', (active[0] || list[0]).id);
     // If a route failed to load, keep the one from last time.
     const before = store.get('heroScenes') || [];
     updateRouteHero(active
@@ -402,22 +401,22 @@ async function renderHome() {
       .filter(Boolean));
 
     const counts = {
-      moving: active.length,
+      moving: list.filter((s) => s.status === 'IN_TRANSIT').length,
       arrived: list.filter((s) => s.status === 'ARRIVED' || s.status === 'COMPLETED').length,
     };
-    const head = active.length > 1
-      ? `<h3>Active shipments</h3><button data-filter="moving">See all ${active.length}</button>`
-      : `<h3>Current shipment</h3><a href="#/track/${esc(main[0]?.id)}">Track</a>`;
-    const currentHtml = main.length
-      ? `<div class="section-head">${head}</div>${main.map((s, i) => currentCard(s, details[i]?.containers?.[0] || null)).join('')}` : '';
-    const recent = list.filter((s) => !main.includes(s)).slice(0, 5);
+    const section = (name, filter, html) => (html
+      ? `<div class="section-head"><h3>${name}</h3><button data-filter="${filter}">See all</button></div>${html}` : '');
+    const cards = (moving) => active.map((s, i) => ((s.status === 'IN_TRANSIT') === moving
+      ? currentCard(s, details[i]?.containers?.[0] || null) : '')).join('');
+    const recent = list.filter((s) => !active.includes(s)).slice(0, 5);
     body.innerHTML = `
       <div class="tiles">
         <button class="tile accent" data-filter="moving"><b>${counts.moving}</b><span>On the way</span></button>
         <button class="tile" data-filter="arrived"><b>${counts.arrived}</b><span>Arrived or delivered</span></button>
       </div>
-      ${currentHtml}
-      ${recent.length ? `<div class="section-head"><h3>Recent shipments</h3><a href="#/shipments">See all</a></div><div class="list">${recent.map(rowHtml).join('')}</div>` : ''}`;
+      ${section('On the way', 'moving', cards(true))}
+      ${section('Booked', 'booked', cards(false))}
+      ${section('Recent', 'all', recent.length ? `<div class="list">${recent.map(rowHtml).join('')}</div>` : '')}`;
   } catch (err) {
     if (!document.body.contains(body)) return;
     updateRouteHero(store.get('heroScenes') || []);
@@ -544,13 +543,14 @@ async function renderTrack(id, container) {
       <div><b>${esc(label)}</b><small>${isDone ? esc(fmtDate(m.date)) : `<span class="exp">Expected ${esc(fmtDate(m.date))}</span>`}${where ? ` · ${esc(where)}` : ''}${esc(extra)}</small></div></li>`;
   }).join('')}</ul>` : `<p class="muted">${esc(info.hint)}</p>`;
 
+  const numberLabel = d.numberType === 'BOOKING' ? 'Booking no.' : 'Container no.';
   const chips = d.containers.length > 1
     ? `<div class="ctr-chips">${d.containers.map((c) => `<button data-container="${esc(c.container_number)}" aria-pressed="${c === ctr}">${esc(c.container_number)}</button>`).join('')}</div>` : '';
 
   sheet.innerHTML = `<div class="grab"></div>
     ${chips}
     <div class="head">
-      <div><span class="lbl">${d.numberType === 'BOOKING' ? 'Booking no.' : 'Container no.'}</span><div class="big">${esc(d.number)}</div></div>
+      <div class="id"><span class="lbl">${customTitle(d) ? 'Shipment' : numberLabel}</span><div class="big">${esc(heading(d))}</div>${customTitle(d) ? `<span class="num">${esc(`${numberLabel} ${d.number}`)}</span>` : ''}</div>
       <div class="right"><span class="lbl">Status</span><span class="pill ${info.cls}">${esc(info.label)}</span></div>
     </div>
     ${etaHero(d)}
@@ -570,7 +570,6 @@ async function renderTrack(id, container) {
       <div><span class="lbl">Container</span><b>${esc(size || '—')}</b></div>
       <div><span class="lbl">Time at sea</span><b>${d.transitTime != null ? `${d.transitTime} days` : '—'}</b></div>
       <div><span class="lbl">Stops on the way</span><b>${d.transshipments != null ? (d.transshipments === 0 ? 'Direct' : d.transshipments) : '—'}</b></div>
-      ${d.name ? `<div class="wide"><span class="lbl">Reference</span><b>${esc(d.name)}</b></div>` : ''}
     </div>
     <hr>
     <h3>Journey</h3>

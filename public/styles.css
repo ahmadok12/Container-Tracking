@@ -291,15 +291,16 @@ h1.page-title { font-size: 26px; font-weight: 700; letter-spacing: -.02em; margi
 }
 .sheet .grab { width: 40px; height: 5px; border-radius: 3px; background: #E2DDD9; margin: 0 auto 16px; }
 .sheet .lbl { font-size: 12px; color: var(--muted); display: block; }
-.sheet .big { font-size: 24px; font-weight: 600; letter-spacing: .01em; }
+.sheet .big { line-height: 1.2; font-size: 24px; font-weight: 600; letter-spacing: .01em; }
 .sheet .head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
-.sheet .head .right { text-align: right; }
+.sheet .head .id { min-width: 0; overflow-wrap: anywhere; }
+.sheet .head .num { display: block; font-size: 13px; color: var(--muted); }
+.sheet .head .right { flex: none; text-align: right; }
 .sheet .pill { margin-top: 4px; }
 .sheet hr { border: 0; border-top: 1px solid var(--line); margin: 18px 0; }
 .facts { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 14px; }
 .facts div { min-width: 0; }
 .facts b { display: block; font-size: 15px; font-weight: 500; overflow-wrap: anywhere; }
-.facts .wide { grid-column: 1 / -1; }
 .sheet h3 { font-size: 16px; font-weight: 600; margin: 0 0 12px; }
 .ctr-chips { display: flex; gap: 8px; overflow-x: auto; margin: 0 -18px 16px; padding: 0 18px; scrollbar-width: none; }
 .ctr-chips button { flex: none; border: 0; border-radius: 999px; padding: 8px 13px; background: var(--bg); color: var(--ink); font-size: 13px; cursor: pointer; }
