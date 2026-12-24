@@ -1,5 +1,7 @@
 // Container Tracker PWA. Talks only to /api/tracktainer (our proxy), never to Tracktainer directly.
 
+import { createRouteHero, sceneFrom } from './route-hero.js';
+
 const API = '/api/tracktainer';
 const view = document.getElementById('view');
 const state = { list: null, listCursor: null, listError: null, details: new Map(), filter: 'all' };
@@ -320,8 +322,13 @@ async function loadDetail(id, container, force = false) {
   if (container) params.container = container;
   const d = await api(params);
   state.details.set(key, d);
-  store.set('lastShipment', id);
   return d;
+}
+
+// Shipments on the way, soonest arrival first.
+function activeShipments(list) {
+  return list.filter((s) => s.status === 'IN_TRANSIT' && !s.failure)
+    .sort((a, b) => (a.eta || '9').localeCompare(b.eta || '9'));
 }
 
 function pickCurrent(list) {
@@ -333,6 +340,31 @@ function pickCurrent(list) {
 /* Screens                                                             */
 /* ------------------------------------------------------------------ */
 
+// How many active shipments load their full route on the home screen (keeps API reads low).
+const HOME_DETAILS = 12;
+let routeHero = null;
+
+// Plays the last known routes straight away, before fresh data arrives.
+function startRouteHero() {
+  routeHero = createRouteHero(document.getElementById('route-hero'), {
+    loadWorld,
+    href: (s) => (s.id ? `#/track/${encodeURIComponent(s.id)}` : null),
+    label: (s) => (s.eta ? `ETA ${fmtShort(s.eta)}` : s.id ? 'On the way' : ''),
+  });
+  const saved = store.get('heroScenes');
+  if (saved?.length) routeHero.play(saved);
+}
+
+function updateRouteHero(scenes) {
+  store.set('heroScenes', scenes);
+  routeHero?.update(scenes);
+}
+
+// An installed app often stays in memory, so replay when it is brought back to the front.
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && routeHero?.connected && routeHero.started) routeHero.play();
+});
+
 async function renderHome() {
   const greet = (() => { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'; })();
   view.innerHTML = `
@@ -341,39 +373,44 @@ async function renderHome() {
         <div><small>${esc(greet)}</small><b>Your containers</b></div></div>
       <button class="icon-chip" data-action="refresh" aria-label="Refresh">${refreshSvg}</button>
     </div>
-    <section class="hero">
-      <div class="hero-text"><h2>Where's my container?</h2><p>Type a container or booking number to see where it is right now.</p></div>
-      ${shipScene()}
-    </section>
+    <section class="route-hero" id="route-hero" aria-label="Map of active shipments"><svg></svg></section>
     ${searchBox()}
     ${installNotice()}
     <div id="home-body">${skeletonHome()}</div>`;
   bindSearch();
+  startRouteHero();
 
   const body = document.getElementById('home-body');
   try {
     const list = await loadList();
     if (!document.body.contains(body)) return;
     if (!list.length) {
+      updateRouteHero([]);
       body.innerHTML = stateBlock({ titleText: 'No shipments yet', text: 'When containers are added to your tracking account they will show up here. You can still search by number above.', ship: false });
       return;
     }
-    const current = pickCurrent(list);
+    // Every shipment on the way gets a full card. With none, show the next most relevant one.
+    const active = activeShipments(list);
+    const main = active.length ? active : [pickCurrent(list)].filter(Boolean);
+    const details = await Promise.all(main.map((s, i) => (i < HOME_DETAILS ? loadDetail(s.id).catch(() => null) : null)));
+    if (!document.body.contains(body)) return;
+    if (main.length) store.set('lastShipment', main[0].id);
+    // If a route failed to load, keep the one from last time.
+    const before = store.get('heroScenes') || [];
+    updateRouteHero(active
+      .map((s, i) => (details[i] ? null : before.find((x) => x.id === s.id)) || sceneFrom(s, details[i]))
+      .filter(Boolean));
+
     const counts = {
-      moving: list.filter((s) => s.status === 'IN_TRANSIT').length,
+      moving: active.length,
       arrived: list.filter((s) => s.status === 'ARRIVED' || s.status === 'COMPLETED').length,
     };
-    let currentHtml = '';
-    if (current) {
-      let container = null;
-      try {
-        const d = await loadDetail(current.id);
-        container = d.containers?.[0] || null;
-      } catch { /* the card still works without movements */ }
-      if (!document.body.contains(body)) return;
-      currentHtml = `<div class="section-head"><h3>Current shipment</h3><a href="#/track/${esc(current.id)}">Track</a></div>${currentCard(current, container)}`;
-    }
-    const recent = list.filter((s) => s !== current).slice(0, 5);
+    const head = active.length > 1
+      ? `<h3>Active shipments</h3><button data-filter="moving">See all ${active.length}</button>`
+      : `<h3>Current shipment</h3><a href="#/track/${esc(main[0]?.id)}">Track</a>`;
+    const currentHtml = main.length
+      ? `<div class="section-head">${head}</div>${main.map((s, i) => currentCard(s, details[i]?.containers?.[0] || null)).join('')}` : '';
+    const recent = list.filter((s) => !main.includes(s)).slice(0, 5);
     body.innerHTML = `
       <div class="tiles">
         <button class="tile accent" data-filter="moving"><b>${counts.moving}</b><span>On the way</span></button>
@@ -382,7 +419,9 @@ async function renderHome() {
       ${currentHtml}
       ${recent.length ? `<div class="section-head"><h3>Recent shipments</h3><a href="#/shipments">See all</a></div><div class="list">${recent.map(rowHtml).join('')}</div>` : ''}`;
   } catch (err) {
-    if (document.body.contains(body)) body.innerHTML = errorBlock(err);
+    if (!document.body.contains(body)) return;
+    updateRouteHero(store.get('heroScenes') || []);
+    body.innerHTML = errorBlock(err);
   }
 }
 
@@ -476,6 +515,7 @@ async function renderTrack(id, container) {
     return;
   }
   if (!document.body.contains(sheet)) return;
+  store.set('lastShipment', id);
 
   const ctr = d.containers.find((c) => c.container_number === container) || d.containers[0] || null;
   const info = statusInfo(d);

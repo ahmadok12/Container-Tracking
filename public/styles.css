@@ -89,6 +89,26 @@ h1.page-title { font-size: 26px; font-weight: 700; letter-spacing: -.02em; margi
 .hero-text p { font-size: 13px; color: var(--ink-2); margin-top: 3px; max-width: 70%; }
 .hero .ship-scene { position: absolute; inset: auto 0 0 0; height: 118px; }
 
+/* ---------- Home: animated route map ---------- */
+.route-hero {
+  display: block; position: relative; overflow: hidden; height: 236px; margin-bottom: 14px;
+  border-radius: var(--radius); background: linear-gradient(180deg, #D9EAF2, #BFDCE9); box-shadow: var(--shadow);
+}
+.route-hero svg { display: block; width: 100%; height: 100%; }
+.rh-land { fill: var(--land); stroke: #D9D2C9; stroke-width: 1; stroke-linejoin: round; opacity: 0; transition: opacity .4s; }
+.rh-land.on { opacity: 1; }
+.rh-route { fill: none; stroke: var(--dark); stroke-opacity: .5; stroke-width: 2.4; stroke-dasharray: .1 7; stroke-linecap: round; stroke-linejoin: round; }
+.rh-trail { fill: none; stroke: var(--accent); stroke-width: 3.6; stroke-linejoin: round; }
+.rh-from { fill: #fff; stroke: var(--accent); stroke-width: 3; }
+.rh-to { fill: #fff; stroke: var(--accent); stroke-width: 4; }
+.rh-port { font-size: 12px; font-weight: 600; fill: var(--ink-2); stroke: #fff; stroke-width: 3.5; stroke-linejoin: round; paint-order: stroke; }
+.rh-hit { fill: transparent; }
+.rh-tag rect { fill: var(--dark); }
+.rh-tag text { font-size: 12px; font-weight: 700; fill: #fff; }
+.rh-flip { transition: transform .35s ease-in-out; }
+.rh-bob { animation: rh-bob 2.8s ease-in-out infinite; }
+@keyframes rh-bob { 0%, 100% { transform: translateY(0) rotate(-1.6deg); } 50% { transform: translateY(1.2px) rotate(1.6deg); } }
+
 /* ---------- Ship scene (SVG animation) ---------- */
 .ship-scene { width: 100%; display: block; }
 .ship-scene svg { width: 100%; height: 100%; display: block; }
@@ -107,7 +127,7 @@ h1.page-title { font-size: 26px; font-weight: 700; letter-spacing: -.02em; margi
 @keyframes gull { 0%, 100% { transform: translate(0, 0); } 50% { transform: translate(10px, -4px); } }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) {
-  .ss-wave-back, .ss-wave-front, .ss-ship, .ss-bob, .ss-smoke circle, .ss-gull, .icon-chip.spin svg, .skeleton { animation: none !important; }
+  .ss-wave-back, .ss-wave-front, .ss-ship, .ss-bob, .ss-smoke circle, .ss-gull, .rh-bob, .icon-chip.spin svg, .skeleton { animation: none !important; }
 }
 
 /* ---------- Search ---------- */

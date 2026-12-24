@@ -1,8 +1,8 @@
 // Service worker: app shell works offline, last tracking data is shown when offline.
-const VERSION = 'v2';
+const VERSION = 'v3';
 const SHELL = `shell-${VERSION}`;
 const DATA = `data-${VERSION}`;
-const SHELL_FILES = ['/', '/index.html', '/styles.css', '/app.js', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/apple-touch-icon.png', '/vendor/leaflet/leaflet.js', '/vendor/leaflet/leaflet.css', '/world.json'];
+const SHELL_FILES = ['/', '/index.html', '/styles.css', '/app.js', '/route-hero.js', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/apple-touch-icon.png', '/vendor/leaflet/leaflet.js', '/vendor/leaflet/leaflet.css', '/world.json'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(SHELL).then((c) => c.addAll(SHELL_FILES)).then(() => self.skipWaiting()));
