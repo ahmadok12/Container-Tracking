@@ -1,5 +1,5 @@
 // Service worker: app shell works offline, last tracking data is shown when offline.
-const VERSION = 'v3';
+const VERSION = 'v4';
 const SHELL = `shell-${VERSION}`;
 const DATA = `data-${VERSION}`;
 const SHELL_FILES = ['/', '/index.html', '/styles.css', '/app.js', '/route-hero.js', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/apple-touch-icon.png', '/vendor/leaflet/leaflet.js', '/vendor/leaflet/leaflet.css', '/world.json'];
