@@ -1,14 +1,15 @@
 // Animated map at the top of the home screen: every active shipment's ship sails
-// its route from the origin port to the destination port, then all of them
-// settle at their latest known positions. Each ship carries its ETA as a label.
+// from the origin port to its latest known position and stops there. The rest of
+// the route stays dotted. Each ship carries its ETA as a label.
 
 const NS = 'http://www.w3.org/2000/svg';
 const HEIGHT = 236;
 const PAD = { top: 50, right: 46, bottom: 34, left: 46 };
 const DRAW_MS = 700;
-const SAIL_MS = 5500;
+const SAIL_MS = 5500; // for a whole route; shorter trips take less
+const MIN_SAIL_MS = 2000;
 const FADE_MS = 350;
-const PAUSE_MS = 500;
+const SETTLE_MS = 600; // lets labels glide into place after the last ship stops
 const STAGGER_MS = 1200; // gap between departures, so ships on one route don't overlap
 const MAX_STAGGER_MS = 4800;
 const MAX_POINTS = 240;
@@ -315,22 +316,23 @@ export function createRouteHero(root, { loadWorld, label, href }) {
     scenes = next;
     const id = ++run;
     const { boats, layout, fade } = paint(align(scenes.length ? scenes : [SAMPLE_SCENE]), id);
-    const settle = (k) => { boats.forEach((b) => { b.place(b.now); b.show(k); }); layout(true); };
-    if (still.matches) { settle(1); return; }
+    if (still.matches) {
+      boats.forEach((b) => { b.place(b.now); b.show(1); });
+      layout(true);
+      return;
+    }
 
     if (!await tween(id, DRAW_MS, fade)) return;
     const gap = Math.min(STAGGER_MS, MAX_STAGGER_MS / Math.max(1, boats.length - 1));
-    const voyage = SAIL_MS + FADE_MS;
-    const sailed = await tween(id, gap * (boats.length - 1) + voyage, (_, ms) => {
-      boats.forEach((b, i) => {
-        const t = ms - gap * i;
-        b.place(easeInOut(clamp01(t / SAIL_MS)));
-        b.show(Math.min(clamp01(t / FADE_MS), clamp01((voyage - t) / FADE_MS)));
-      });
-      layout(false);
+    const trips = boats.map((b, i) => ({ b, start: gap * i, ms: Math.max(MIN_SAIL_MS, SAIL_MS * b.now) }));
+    const total = Math.max(...trips.map((t) => t.start + t.ms)) + SETTLE_MS;
+    await tween(id, total, (k, ms) => {
+      for (const { b, start, ms: length } of trips) {
+        b.place(easeInOut(clamp01((ms - start) / length)) * b.now);
+        b.show(clamp01((ms - start) / FADE_MS));
+      }
+      layout(k === 1);
     });
-    if (!sailed || !await tween(id, PAUSE_MS, () => {})) return;
-    await tween(id, FADE_MS, settle);
   }
 
   return {
