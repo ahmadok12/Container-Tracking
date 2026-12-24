@@ -341,7 +341,7 @@ function pickCurrent(list) {
 /* ------------------------------------------------------------------ */
 
 // How many active shipments load their full route on the home screen (keeps API reads low).
-const HOME_DETAILS = 6;
+const HOME_DETAILS = 12;
 let routeHero = null;
 
 // Plays the last known routes straight away, before fresh data arrives.
@@ -349,11 +349,7 @@ function startRouteHero() {
   routeHero = createRouteHero(document.getElementById('route-hero'), {
     loadWorld,
     href: (s) => (s.id ? `#/track/${encodeURIComponent(s.id)}` : null),
-    caption: (s) => {
-      const away = daysFromToday(s.eta);
-      const left = away > 0 ? ` · ${away} day${away === 1 ? '' : 's'} left` : away === 0 ? ' · due today' : '';
-      return { title: s.number, text: s.eta ? `Arrives ${fmtShort(s.eta)}${left}` : 'On the way' };
-    },
+    label: (s) => (s.eta ? `ETA ${fmtShort(s.eta)}` : s.id ? 'On the way' : ''),
   });
   const saved = store.get('heroScenes');
   if (saved?.length) routeHero.play(saved);
@@ -377,7 +373,7 @@ async function renderHome() {
         <div><small>${esc(greet)}</small><b>Your containers</b></div></div>
       <button class="icon-chip" data-action="refresh" aria-label="Refresh">${refreshSvg}</button>
     </div>
-    <a class="route-hero" id="route-hero"><svg aria-hidden="true"></svg><span class="rh-cap" hidden></span></a>
+    <section class="route-hero" id="route-hero" aria-label="Map of active shipments"><svg></svg></section>
     ${searchBox()}
     ${installNotice()}
     <div id="home-body">${skeletonHome()}</div>`;
@@ -401,7 +397,7 @@ async function renderHome() {
     if (main.length) store.set('lastShipment', main[0].id);
     // If a route failed to load, keep the one from last time.
     const before = store.get('heroScenes') || [];
-    updateRouteHero(active.slice(0, HOME_DETAILS)
+    updateRouteHero(active
       .map((s, i) => (details[i] ? null : before.find((x) => x.id === s.id)) || sceneFrom(s, details[i]))
       .filter(Boolean));
 

@@ -5,7 +5,8 @@ A simple, read-only iPhone web app that shows container tracking from your
 container is, which ship it is on, when it is expected, and every step of the
 journey on a map.
 
-- **Home**: animated map where a ship sails each active shipment's route (plays
+- **Home**: animated map where every active shipment's ship sails its
+  route together, labelled with its ETA (plays
   on every open or refresh), search by container or booking number, a full card
   with a 4-step progress bar for every shipment on the way, recent shipments.
 - **Shipments**: all tracked shipments with simple filters.

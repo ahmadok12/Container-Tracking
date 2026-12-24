@@ -1,20 +1,21 @@
-// Animated map at the top of the home screen: a ship sails each active
-// shipment's route from the origin port to the destination port, then settles
-// at the ship's latest known position.
+// Animated map at the top of the home screen: every active shipment's ship sails
+// its route from the origin port to the destination port, then all of them
+// settle at their latest known positions. Each ship carries its ETA as a label.
 
 const NS = 'http://www.w3.org/2000/svg';
 const HEIGHT = 236;
-const PAD = { top: 78, right: 46, bottom: 34, left: 46 };
+const PAD = { top: 50, right: 46, bottom: 34, left: 46 };
 const DRAW_MS = 700;
 const SAIL_MS = 5500;
-const ARRIVED_MS = 1100;
 const FADE_MS = 350;
-const HOLD_MS = 3200;
+const PAUSE_MS = 500;
+const STAGGER_MS = 1200; // gap between departures, so ships on one route don't overlap
+const MAX_STAGGER_MS = 4800;
 const MAX_POINTS = 240;
 
 // Shown when there is no active shipment to draw.
 const SAMPLE_SCENE = {
-  id: null, number: '', from: '', to: '', eta: null, now: null,
+  id: null, number: '', from: '', to: '', etd: null, eta: null, now: null,
   pts: [[121.5, 31.2], [122.8, 29.5], [120.2, 24.5], [116, 20], [111, 12], [105.8, 4.5], [104, 1.2], [100.5, 3.5], [96.5, 6], [88, 6], [80.5, 5.6], [76, 8], [70, 18], [67, 24.8]],
 };
 
@@ -70,9 +71,25 @@ export function sceneFrom(s, detail) {
   for (let i = 0; i < pts.length - 1; i += step) thin.push(pts[Math.floor(i)]);
   thin.push(pts[pts.length - 1]);
   return {
-    id: s.id, number: s.number || '', from: from?.name || '', to: to?.name || '', eta: s.eta || null,
+    id: s.id, number: s.number || '', from: from?.name || '', to: to?.name || '', etd: s.etd || null, eta: s.eta || null,
     now: now ? round(now) : null, pts: unwrap(thin).map(round),
   };
+}
+
+// Puts all routes on the same side of the date line, so they share one map.
+function align(scenes) {
+  const mid = (pts) => (Math.min(...pts.map((p) => p[0])) + Math.max(...pts.map((p) => p[0]))) / 2;
+  const base = mid(scenes[0].pts);
+  return scenes.map((s) => {
+    const dx = Math.round((base - mid(s.pts)) / 360) * 360;
+    return dx ? { ...s, pts: s.pts.map(([lon, lat]) => [lon + dx, lat]) } : s;
+  });
+}
+
+// Without a reported position, place the ship by its dates.
+function byDates({ etd, eta }) {
+  const a = Date.parse(etd), b = Date.parse(eta);
+  return b > a ? Math.max(0.03, Math.min(0.97, (Date.now() - a) / (b - a))) : 0.5;
 }
 
 /* ---------- Drawing ---------- */
@@ -117,13 +134,13 @@ function landPath(world, project, width) {
   return d;
 }
 
-const SHIP = `<g class="rh-flip"><g class="rh-bob">
-  <rect x="-20" y="-19" width="8" height="15" rx="1.5" fill="#fff"/><rect x="-18.5" y="-16.5" width="5" height="2.4" rx=".6" fill="#2E86AB"/><rect x="-18.5" y="-22" width="4" height="3.4" fill="#FF6B35"/>
-  <rect x="-10.5" y="-10.5" width="8.5" height="6" rx=".9" fill="#FF6B35"/><rect x="-1.2" y="-10.5" width="8.5" height="6" rx=".9" fill="#2E86AB"/><rect x="8.1" y="-10.5" width="8.5" height="6" rx=".9" fill="#F4B942"/>
-  <rect x="-6" y="-17.2" width="8.5" height="6" rx=".9" fill="#E8553E"/><rect x="3.3" y="-17.2" width="8.5" height="6" rx=".9" fill="#FF8F5E"/>
-  <path d="M-24-4H27L20 6H-20Z" fill="#1C1C1E"/><path d="M-22.2-1H24.6" stroke="#FF6B35" stroke-width="1.6"/>
-</g></g>
-<path class="rh-wake" d="M-26 7q4.5-3 9 0t9 0 9 0 9 0 9 0 9 0" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/>`;
+// Small ship icon, about 24px wide, with a white outline so it reads on land and sea.
+const SHIP = `<circle class="rh-hit" r="20"/><g class="rh-flip"><g class="rh-bob">
+  <path d="M-12 0H-10V-9H-5V-5H9V0H12.5L9 6H-9Z" fill="#fff" stroke="#fff" stroke-width="3.4" stroke-linejoin="round"/>
+  <rect x="-10" y="-9" width="4.4" height="9" rx=".8" fill="#2E86AB"/>
+  <rect x="-4.6" y="-5" width="4.2" height="5" rx=".6" fill="#FF6B35"/><rect x=".2" y="-5" width="4.2" height="5" rx=".6" fill="#F4B942"/><rect x="5" y="-5" width="4.2" height="5" rx=".6" fill="#E8553E"/>
+  <path d="M-12 0H12.5L9 6H-9Z" fill="#1C1C1E"/>
+</g></g>`;
 
 function el(name, attrs = {}, html = '') {
   const n = document.createElementNS(NS, name);
@@ -146,36 +163,25 @@ const clamp01 = (t) => Math.max(0, Math.min(1, t));
 
 /* ---------- Player ---------- */
 
-// caption(scene) returns { title, text }; href(scene) returns a link or null.
-export function createRouteHero(root, { loadWorld, caption, href }) {
+const LABEL_H = 20;
+const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+// label(scene) returns the text above a ship; href(scene) returns its link or null.
+export function createRouteHero(root, { loadWorld, label, href }) {
   const svg = root.querySelector('svg');
-  const cap = root.querySelector('.rh-cap');
   const still = matchMedia('(prefers-reduced-motion: reduce)');
   let scenes = [];
   let run = 0; // increases on every play, so an older run stops itself
   const alive = (id) => id === run && root.isConnected;
 
-  function paint(scene, id) {
+  function paint(list, id) {
     const width = Math.max(280, root.clientWidth);
-    const project = projection(scene.pts, width);
-    const px = scene.pts.map(project);
-    const d = `M${px.map(([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`).join('L')}`;
+    const project = projection(list.flatMap((s) => s.pts), width);
     svg.setAttribute('viewBox', `0 0 ${width} ${HEIGHT}`);
     svg.replaceChildren();
-
     const land = el('path', { class: 'rh-land' });
-    const route = el('path', { class: 'rh-route', d });
-    const trail = el('path', { class: 'rh-trail', d });
-    const start = px[0], end = px[px.length - 1];
-    const ports = el('g', {}, `<circle class="rh-from" cx="${start[0]}" cy="${start[1]}" r="5"/>
-      <circle class="rh-pulse" cx="${end[0]}" cy="${end[1]}" r="8"/><circle class="rh-to" cx="${end[0]}" cy="${end[1]}" r="6"/>`);
-    const names = el('g');
-    if (scene.from) names.append(portLabel(scene.from, start, end, width));
-    if (scene.to) names.append(portLabel(scene.to, end, start[1] === end[1] ? [0, end[1] - 1] : start, width));
-    const ship = el('g', { class: 'rh-ship' }, SHIP);
-    const here = el('text', { class: 'rh-here', 'text-anchor': 'middle' });
-    here.textContent = 'Latest position';
-    svg.append(land, route, trail, ports, ship, names, here);
+    const routes = el('g'), trails = el('g'), ports = el('g'), names = el('g'), ships = el('g'), tags = el('g');
+    svg.append(land, routes, trails, ports, names, ships, tags);
 
     loadWorld().then((w) => {
       if (!w || !alive(id)) return;
@@ -183,62 +189,123 @@ export function createRouteHero(root, { loadWorld, caption, href }) {
       land.classList.add('on');
     });
 
-    const { title, text } = caption(scene);
-    cap.innerHTML = '<b></b><small></small>';
-    cap.querySelector('b').textContent = title;
-    cap.querySelector('small').textContent = text;
-    cap.hidden = !title;
-    const link = href(scene);
-    if (link) root.setAttribute('href', link); else root.removeAttribute('href');
-
-    const total = trail.getTotalLength();
-    trail.style.strokeDasharray = `${total} ${total}`;
-    const flip = ship.querySelector('.rh-flip');
-
-    // Ship at a fraction of the route (0 = origin port, 1 = destination port).
-    const place = (f) => {
-      const at = f * total;
-      const p = trail.getPointAtLength(at);
-      const a = trail.getPointAtLength(Math.max(0, at - 9));
-      const b = trail.getPointAtLength(Math.min(total, at + 9));
-      if (Math.abs(b.x - a.x) > 4) flip.style.transform = `scaleX(${b.x < a.x ? -1 : 1})`;
-      ship.setAttribute('transform', `translate(${p.x.toFixed(2)} ${p.y.toFixed(2)})`);
-      trail.style.strokeDashoffset = total - at;
-      return p;
+    // Shipments that share a port share one pin and one name.
+    const seen = [];
+    const addPort = (name, at, other, dest) => {
+      const same = seen.find((p) => Math.hypot(p.at[0] - at[0], p.at[1] - at[1]) < 8);
+      if (same && (same.dest || !dest)) return;
+      ports.append(el('circle', { class: dest ? 'rh-to' : 'rh-from', cx: at[0], cy: at[1], r: dest ? 6 : 5 }));
+      if (name && !same) names.append(portLabel(name, at, other, width));
+      if (same) same.dest = true; else seen.push({ at, dest });
     };
 
-    let nowAt = null;
-    if (scene.now) {
-      const near = scene.pts[0][0] + ((((scene.now[0] - scene.pts[0][0]) % 360) + 540) % 360) - 180;
-      const candidates = [near - 360, near, near + 360].map((lon) => project([lon, scene.now[1]]));
-      let best = Infinity;
-      for (let i = 0; i <= 300; i++) {
-        const p = trail.getPointAtLength((i / 300) * total);
-        for (const [x, y] of candidates) {
-          const dist = Math.hypot(p.x - x, p.y - y);
-          if (dist < best) { best = dist; nowAt = i / 300; }
+    const boats = list.map((scene) => {
+      const px = scene.pts.map(project);
+      const d = `M${px.map(([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`).join('L')}`;
+      const start = px[0], end = px[px.length - 1];
+      routes.append(el('path', { class: 'rh-route', d }));
+      const trail = el('path', { class: 'rh-trail', d });
+      trails.append(trail);
+      addPort(scene.from, start, end, false);
+      addPort(scene.to, end, start[1] === end[1] ? [0, end[1] - 1] : start, true);
+
+      const text = label(scene);
+      const link = href(scene);
+      const wrap = () => el(link ? 'a' : 'g', link ? { href: link, 'aria-label': `${scene.number}, ${text}` } : {});
+      const ship = wrap();
+      ship.innerHTML = SHIP;
+      ships.append(ship);
+      const tag = wrap();
+      tag.setAttribute('class', 'rh-tag');
+      if (link) { tag.setAttribute('aria-hidden', 'true'); tag.setAttribute('tabindex', '-1'); }
+      let w = 0;
+      if (text) {
+        const t = el('text', { y: 14, 'text-anchor': 'middle' });
+        t.textContent = text;
+        tag.append(t);
+        tags.append(tag);
+        w = t.getComputedTextLength() + 14;
+        tag.prepend(el('rect', { x: -w / 2, width: w, height: LABEL_H, rx: 10 }));
+      }
+
+      const total = trail.getTotalLength();
+      trail.style.strokeDasharray = `${total} ${total}`;
+      const flip = ship.querySelector('.rh-flip');
+      const boat = { x: 0, y: 0, w, tag };
+      // Ship at a fraction of the route (0 = origin port, 1 = destination port).
+      boat.place = (f) => {
+        const at = f * total;
+        const p = trail.getPointAtLength(at);
+        const a = trail.getPointAtLength(Math.max(0, at - 9));
+        const b = trail.getPointAtLength(Math.min(total, at + 9));
+        if (Math.abs(b.x - a.x) > 4) flip.style.transform = `scaleX(${b.x < a.x ? -1 : 1})`;
+        ship.setAttribute('transform', `translate(${p.x.toFixed(2)} ${p.y.toFixed(2)})`);
+        trail.style.strokeDashoffset = total - at;
+        boat.x = p.x; boat.y = p.y;
+      };
+      boat.show = (k) => {
+        boat.shown = k > 0;
+        ship.style.opacity = k; tag.style.opacity = k;
+        ship.style.pointerEvents = tag.style.pointerEvents = k > 0 ? '' : 'none';
+      };
+
+      boat.now = null;
+      if (scene.now) {
+        let best = Infinity;
+        const spots = [-720, -360, 0, 360, 720].map((dx) => project([scene.now[0] + dx, scene.now[1]]));
+        for (let i = 0; i <= 300; i++) {
+          const p = trail.getPointAtLength((i / 300) * total);
+          for (const [x, y] of spots) {
+            const dist = Math.hypot(p.x - x, p.y - y);
+            if (dist < best) { best = dist; boat.now = i / 300; }
+          }
         }
       }
-    }
+      boat.now ??= scene.id ? byDates(scene) : 1;
+      boat.place(0);
+      boat.show(0);
+      return boat;
+    });
 
-    const settle = () => {
-      const p = place(nowAt ?? 1);
-      if (nowAt == null) return;
-      here.setAttribute('x', Math.max(50, Math.min(width - 50, p.x)));
-      here.setAttribute('y', p.y - 29);
-      here.classList.add('on');
+    const nameBoxes = [...names.children].map((n) => { const b = n.getBBox(); return { x: b.x, y: b.y, w: b.width, h: b.height }; });
+    // Labels sit above their ships. When that would cover a port name, a label or
+    // another ship, they move beside or below the ship, and stack upwards as a last resort.
+    const layout = (snap) => {
+      const shown = boats.filter((b) => b.shown);
+      const taken = [...nameBoxes, ...shown.map((b) => ({ x: b.x - 12, y: b.y - 9, w: 24, h: 15 }))];
+      const free = (box) => box.x >= 3 && box.x + box.w <= width - 3 && box.y >= 3 && box.y + box.h <= HEIGHT - 3
+        && !taken.some((t) => overlaps(box, t));
+      for (const b of shown) {
+        if (!b.w) continue;
+        const at = (x, y) => ({ x, y, w: b.w, h: LABEL_H });
+        const aboveX = Math.max(4, Math.min(width - b.w - 4, b.x - b.w / 2));
+        const above = at(aboveX, b.y - 14 - LABEL_H);
+        const spots = [above, at(b.x + 16, b.y - 12), at(b.x - 16 - b.w, b.y - 12), at(aboveX, b.y + 10)];
+        let box = spots.find(free);
+        if (!box) {
+          box = { ...above };
+          for (let hit, n = 0; n < 12 && (hit = taken.find((t) => overlaps(box, t))); n++) box.y = hit.y - LABEL_H - 2;
+          box.y = Math.max(3, box.y);
+        }
+        taken.push(box);
+        const dx = box.x + b.w / 2 - b.x, dy = box.y - b.y;
+        const ease = snap || b.dx == null ? 1 : 0.18;
+        b.dx = (b.dx ?? 0) + (dx - (b.dx ?? 0)) * ease;
+        b.dy = (b.dy ?? 0) + (dy - (b.dy ?? 0)) * ease;
+        b.tag.setAttribute('transform', `translate(${(b.x + b.dx).toFixed(2)} ${(b.y + b.dy).toFixed(2)})`);
+      }
     };
-    return { ship, route, ports, place, settle, moves: nowAt != null };
+    return { boats, layout, fade: (k) => { for (const g of [routes, ports, names]) g.style.opacity = k; } };
   }
 
-  // Runs fn(0..1) on each frame. Resolves false if this run was replaced.
+  // Runs fn(0..1, elapsed ms) on each frame. Resolves false if this run was replaced.
   const tween = (id, ms, fn) => new Promise((resolve) => {
     let t0 = null;
     const frame = (t) => {
       if (!alive(id)) { resolve(false); return; }
       t0 ??= t;
       const k = clamp01((t - t0) / ms);
-      fn(k);
+      fn(k, k * ms);
       if (k < 1) requestAnimationFrame(frame); else resolve(true);
     };
     requestAnimationFrame(frame);
@@ -247,27 +314,28 @@ export function createRouteHero(root, { loadWorld, caption, href }) {
   async function play(next = scenes) {
     scenes = next;
     const id = ++run;
-    const list = scenes.length ? scenes : [SAMPLE_SCENE];
-    if (still.matches) { paint(list[0], id).settle(); return; }
-    for (let i = 0; i < list.length; i++) {
-      const s = paint(list[i], id);
-      s.place(0);
-      if (!await tween(id, DRAW_MS, (k) => { s.route.style.opacity = k; s.ports.style.opacity = k; s.ship.style.opacity = k; })) return;
-      if (!await tween(id, SAIL_MS, (k) => s.place(easeInOut(k)))) return;
-      s.ports.classList.add('reached');
-      if (!await tween(id, ARRIVED_MS, () => {})) return;
-      if (s.moves) {
-        if (!await tween(id, FADE_MS, (k) => { s.ship.style.opacity = 1 - k; })) return;
-        s.settle();
-        if (!await tween(id, FADE_MS, (k) => { s.ship.style.opacity = k; })) return;
-      }
-      if (i < list.length - 1 && !await tween(id, HOLD_MS, () => {})) return;
-    }
+    const { boats, layout, fade } = paint(align(scenes.length ? scenes : [SAMPLE_SCENE]), id);
+    const settle = (k) => { boats.forEach((b) => { b.place(b.now); b.show(k); }); layout(true); };
+    if (still.matches) { settle(1); return; }
+
+    if (!await tween(id, DRAW_MS, fade)) return;
+    const gap = Math.min(STAGGER_MS, MAX_STAGGER_MS / Math.max(1, boats.length - 1));
+    const voyage = SAIL_MS + FADE_MS;
+    const sailed = await tween(id, gap * (boats.length - 1) + voyage, (_, ms) => {
+      boats.forEach((b, i) => {
+        const t = ms - gap * i;
+        b.place(easeInOut(clamp01(t / SAIL_MS)));
+        b.show(Math.min(clamp01(t / FADE_MS), clamp01((voyage - t) / FADE_MS)));
+      });
+      layout(false);
+    });
+    if (!sailed || !await tween(id, PAUSE_MS, () => {})) return;
+    await tween(id, FADE_MS, settle);
   }
 
   return {
     play,
-    // New data only restarts the animation when the route or dates changed.
+    // New data only restarts the animation when a route or date changed.
     update(next) { if (!run || JSON.stringify(next) !== JSON.stringify(scenes)) play(next); },
     get started() { return run > 0; },
     get connected() { return root.isConnected; },
