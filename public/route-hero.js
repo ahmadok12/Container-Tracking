@@ -16,7 +16,7 @@ const MAX_POINTS = 240;
 
 // Shown when there is no active shipment to draw.
 const SAMPLE_SCENE = {
-  id: null, number: '', from: '', to: '', etd: null, eta: null, now: null,
+  id: null, title: '', from: '', to: '', etd: null, eta: null, now: null,
   pts: [[121.5, 31.2], [122.8, 29.5], [120.2, 24.5], [116, 20], [111, 12], [105.8, 4.5], [104, 1.2], [100.5, 3.5], [96.5, 6], [88, 6], [80.5, 5.6], [76, 8], [70, 18], [67, 24.8]],
 };
 
@@ -72,7 +72,7 @@ export function sceneFrom(s, detail) {
   for (let i = 0; i < pts.length - 1; i += step) thin.push(pts[Math.floor(i)]);
   thin.push(pts[pts.length - 1]);
   return {
-    id: s.id, number: s.number || '', from: from?.name || '', to: to?.name || '', etd: s.etd || null, eta: s.eta || null,
+    id: s.id, title: (s.name || '').trim() || s.number || '', from: from?.name || '', to: to?.name || '', etd: s.etd || null, eta: s.eta || null,
     now: now ? round(now) : null, pts: unwrap(thin).map(round),
   };
 }
@@ -212,7 +212,7 @@ export function createRouteHero(root, { loadWorld, label, href }) {
 
       const text = label(scene);
       const link = href(scene);
-      const wrap = () => el(link ? 'a' : 'g', link ? { href: link, 'aria-label': `${scene.number}, ${text}` } : {});
+      const wrap = () => el(link ? 'a' : 'g', link ? { href: link, 'aria-label': `${scene.title}, ${text}` } : {});
       const ship = wrap();
       ship.innerHTML = SHIP;
       ships.append(ship);
